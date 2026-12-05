@@ -478,7 +478,7 @@ h1,h2,h3,h4,h5,h6,.card-head h3{overflow-wrap:anywhere}
      <label>Versi laporan<select id="reportAudience" onchange="generateReport()"><option value="internal">Internal</option><option value="customer">Customer</option></select></label>
      <label>Unit<input id="reportUnit" value="Repair Engineering" maxlength="80" oninput="generateReport()"></label>
      <label>Pembuat<input id="reportAuthor" placeholder="Nama pembuat" maxlength="80" oninput="generateReport()"></label>
-     <label class="report-evidence-toggle"><input id="reportEvidence" type="checkbox" onchange="generateReport()"> Sertakan lampiran WBS</label>
+     <label id="reportMonthlyPumpTypeLabel" style="display:none">Tipe pompa (Excel bulanan)<select id="reportMonthlyPumpType" onchange="setRepairMonthlyType(this.value)"><option value="">Pilih OH / BB / VS</option><option value="OH">OH · Overhung</option><option value="BB">BB · Between Bearings</option><option value="VS">VS · Vertically Suspended</option></select></label><label class="report-evidence-toggle"><input id="reportEvidence" type="checkbox" onchange="generateReport()"> Sertakan lampiran WBS</label>
    </div>
    <div id="reportVisual" class="report-dashboard"></div><pre id="reportPreview" class="sr-only" aria-hidden="true"></pre>
    <div class="top-actions" style="margin-top:13px"><button class="btn-primary" onclick="shareWhatsApp()">Kirim via WhatsApp ↗</button><button class="btn-soft" onclick="copyReport()">Salin teks</button><button class="btn-plain" onclick="downloadReport()">Unduh .txt</button><button class="btn-soft" onclick="exportRepairReport('pdf',this)">Unduh PDF</button><button class="btn-soft" onclick="exportRepairReport('xlsx',this)">Unduh Excel</button></div>
@@ -611,7 +611,7 @@ h1,h2,h3,h4,h5,h6,.card-head h3{overflow-wrap:anywhere}
 <script src="repair-pwa.js?v=2"></script>
 <script src="repair-followup.js?v=7"></script>
 <script src="repair-settings.js?v=6.1"></script>
-<script src="repair-report.js?v=5.2"></script>
+<script src="repair-report.js?v=5.3"></script>
 <script src="./assets/supabase-2.119.2.js"></script>
 <script>
 const KEY='projectpulse_data_v1';

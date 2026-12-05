@@ -18,7 +18,7 @@ function reportDateRange(){
   return [day,day];
 }
 
-function buildRepairReport(){
+function buildRepairReport({monthlyExcel=false}={}){
   const [start,end]=reportDateRange();
   const mode=document.getElementById('reportAudience').value;
   const customer=mode==='customer', picMode=reportType.value==='pic';
@@ -49,6 +49,10 @@ function buildRepairReport(){
     return report;
   }
   const summaries=woSummaries(db);
+  if(monthlyExcel&&reportType.value==='monthly'){
+    report.monthlyWbs=repairMonthlyWbsData(m.projects,summaries);
+    return report;
+  }
   const stateCounts=[
     ['Total proyek',m.projects.length],['Total subtugas',m.subs.length],['Selesai',m.done.length],
     ['Sedang dikerjakan',m.active.length],['Belum dikerjakan',m.pending.length],['Terlambat',m.overdue.length],
@@ -154,6 +158,7 @@ function reportPlain(report){
 function generateReport(){
   const root=document.getElementById('reportVisual');
   reportPic.style.display=reportType.value==='pic'?'':'none';
+  refreshRepairMonthlyType();
   const report=buildRepairReport();
   reportPreview.textContent=reportPlain(report);
   const summary=document.getElementById('periodSummary');
@@ -223,6 +228,10 @@ function loadReportLibrary(url,globalName){
 }
 
 function reportFilename(report,ext){
+  if(report.monthlyWbs){
+    const so=report.monthlyWbs.length===1?report.monthlyWbs[0].so.replace(/[^A-Za-z0-9_-]/g,''):'';
+    return 'WBS-Repair-Pompa-'+(so?so+'-':'')+(reportDate.value||today()).slice(0,7)+'.'+ext;
+  }
   return 'Repair-Monitor-'+(report.customer?'Customer':'Internal')+'-'+(reportDate.value||today())+'.'+ext;
 }
 
@@ -233,7 +242,7 @@ function downloadReport(){
 }
 
 async function exportRepairReport(format,button){
-  const report=buildRepairReport();
+  const report=buildRepairReport({monthlyExcel:format==='xlsx'});
   if(report.message){toast(report.message);return;}
   const label=button.textContent;
   button.disabled=true;
@@ -300,8 +309,209 @@ async function repairReportPdf(report){
   return new Blob([await document.save()],{type:'application/pdf'});
 }
 
+
+const repairMonthlyTypeOverride=new Map();
+
+function repairMonthlyStoredType(project){
+  return String(project?.pumpType||project?.pumpClass||'').toUpperCase().trim().match(/^(OH|BB|VS)(?:\d+)?$/)?.[1]||'';
+}
+
+function refreshRepairMonthlyType(){
+  const label=document.getElementById('reportMonthlyPumpTypeLabel');
+  const select=document.getElementById('reportMonthlyPumpType');
+  if(!label||!select)return;
+  label.style.display=reportType.value==='monthly'&&reportProject.value?'':'none';
+  select.value=repairMonthlyTypeOverride.get(reportProject.value)||repairMonthlyStoredType(db.projects.find(project=>project.id===reportProject.value));
+}
+
+function setRepairMonthlyType(type){
+  if(!reportProject.value)return;
+  if(['OH','BB','VS'].includes(type))repairMonthlyTypeOverride.set(reportProject.value,type);
+  else repairMonthlyTypeOverride.delete(reportProject.value);
+}
+
+const repairMonthlyPhases=[
+  ['ADM',/\b(administrasi|administration|dokumen|jse|jsa)\b/i],
+  ['DSM',/\b(dismantl\w*|cleaning|pembongkaran|pembersihan)\b/i],
+  ['INS',/\b(inspeksi|inspection|pengukuran)\b/i],
+  ['PRC',/\b(pr|procurement|material|stock|pengadaan|pembelian)\b/i],
+  ['FAB',/\b(fab(?:rication|rikasi)?|fabrikasi|fabrication|manufacturing)\b/i],
+  ['RPR',/\b(repair|refurbishment|rekondisi|perbaikan|machining)\b/i],
+  ['ENG',/\b(engineering|drawing|gambar|bom)\b/i],
+  ['ASM',/\b(assembly|assy|perakitan|rakit)\b/i],
+  ['TST',/\b(fat|testing|test|hydrotest|pengujian|qc)\b/i],
+  ['DLV',/\b(delivery|packing|pengiriman|preservasi|serah terima)\b/i]
+];
+
+function repairMonthlyPhase(task){
+  const explicit=String(task.phaseCode||task.wbsPhase||'').toUpperCase().trim();
+  if(repairMonthlyPhases.some(([code])=>code===explicit))return explicit;
+  const name=String(task.name||'');
+  return repairMonthlyPhases.find(([,pattern])=>pattern.test(name))?.[0]||'';
+}
+
+function repairMonthlyPercent(value){
+  if(value===null||value===undefined||value==='')return null;
+  const n=Number(value);
+  return Number.isFinite(n)?Math.max(0,Math.min(100,n)):null;
+}
+
+function repairMonthlySequence(projectId){
+  // Preserve released numbers, including retired slots, on this browser.
+  // The export never overwrites project data or saves anything to the cloud.
+  const key='projectpulse.monthlyWbsSequence.v1.'+projectId;
+  const slots=new Map();
+  try {
+    const entries=JSON.parse(localStorage.getItem(key)||'[]');
+    for(const [group,items] of entries){
+      slots.set(group,new Map(items.filter(([,number])=>Number.isSafeInteger(number)&&number>0)));
+    }
+  } catch {}
+  return {
+    take(group,id){
+      if(!slots.has(group))slots.set(group,new Map());
+      const items=slots.get(group);
+      if(!items.has(id))items.set(id,1+Math.max(0,...items.values()));
+      return items.get(id);
+    },
+    save(){try{localStorage.setItem(key,JSON.stringify([...slots].map(([group,items])=>[group,[...items]])));}catch{}}
+  };
+}
+
+function repairMonthlyWbsData(projects,summaries){
+  return projects.map(project=>{
+    const records=summaries.get(project.id)||[];
+    const so=String(project.code||String(project.name||'').match(/^\s*\(([A-Za-z0-9]+)\)/)?.[1]||'').trim();
+    const short=so.match(/\d{3}$/)?.[0]||'';
+    const pump=repairMonthlyTypeOverride.get(project.id)||repairMonthlyStoredType(project);
+    const seq=repairMonthlySequence(project.id);
+    const groups=new Map();
+    for(const record of records){
+      const phase=repairMonthlyPhase(record.task);
+      const key=phase||'unknown:'+record.task.id;
+      if(!groups.has(key))groups.set(key,{phase,records:[]});
+      groups.get(key).records.push(record);
+    }
+    const rows=[];
+    function row(level,code,name,item,progress,due,pic,extra='',direct=false){
+      const pct=repairMonthlyPercent(progress);
+      const status=pct===null?'Belum tercatat':pct>=100?'Selesai':pct>0?'Sedang dikerjakan':'Belum dikerjakan';
+      rows.push({level,code,direct,name:name||'Tanpa judul',progress:pct,due:due||'',pic:pic||'',
+        status,note:[item?.note||item?.desc||'',extra].filter(Boolean).join(' · ')});
+    }
+    for(const {phase,records:group} of groups.values()){
+      const [{task:first}]=group;
+      const name=group.map(({task})=>task.name).join(' / ');
+      const values=group.filter(({task,subs})=>subs.length||task.wbs?.length).map(({progress})=>progress);
+      const target=group.map(({task})=>task.end).filter(Boolean).sort().at(-1);
+      row(0,phase,name,group.length===1?first:null,values.length?woAverage(values):null,target,
+        [...new Set(group.map(({task})=>task.pic).filter(Boolean))].join(', '),phase?'':'Fase belum dipetakan');
+      for(const {task,subs} of group){
+        for(const step of task.wbs||[]){
+          const n=phase?seq.take(phase,'task-process:'+task.id+':'+step.id):0;
+          const code=n&&n<=99?phase+'-'+String(n).padStart(2,'0'):'';
+          row(1,code,step.name,step,woRaw(step),step.due,woAssigned(step,'wbsTask',task),
+            n>99?'Nomor melebihi 99; kode tidak diterbitkan':'',true);
+        }
+        for(const sub of subs){
+          const n=phase?seq.take(phase,'sub:'+sub.id):0;
+          const code=n&&n<=99?phase+'-'+String(n).padStart(2,'0'):'';
+          row(1,code,sub.name,sub,subProgress(sub),sub.due,woAssigned(sub,'sub',task),
+            n>99?'Nomor melebihi 99; kode tidak diterbitkan':'');
+          for(const step of sub.wbs||[]){
+            const m=code?seq.take('process:'+sub.id,step.id):0;
+            row(2,m&&m<=99?code+'.'+m:'',step.name,step,woRaw(step),step.due,
+              woAssigned(step,'wbsSub',task),m>99?'Nomor melebihi 99; kode tidak diterbitkan':'');
+          }
+        }
+      }
+    }
+    seq.save();
+    const subs=records.flatMap(r=>r.subs);
+    const counts=[0,0,0];
+    for(const sub of subs){
+      const pct=subProgress(sub);
+      counts[pct>=100?0:pct>0?1:2]++;
+    }
+    return {name:metricWorkTitle(project),so,short,pump,rows,counts,
+      progress:records.length?woAverage(records.map(r=>r.progress)):null};
+  });
+}
+
+async function repairReportMonthlyExcel(report,Excel){
+  const workbook=new Excel.Workbook();
+  const customer=report.customer, left=customer?6:8;
+  workbook.creator='Repair Monitor';
+  workbook.calcProperties.fullCalcOnLoad=true;
+  const navy='FF1F3864',blue='FFD9E1F2',pale='FFF9FAFC',white='FFFFFFFF',grey='FF595959';
+  const seen=new Set();
+  const text=value=>String(value??'');
+  const fill=argb=>({type:'pattern',pattern:'solid',fgColor:{argb}});
+  for(const [i,project] of report.monthlyWbs.entries()){
+    let name=report.monthlyWbs.length===1?'WBS Repair Pompa':('WBS '+(project.so||i+1)).replace(/[\\/*?:[\]]/g,' ').slice(0,31);
+    if(seen.has(name.toLowerCase()))name='WBS Proyek '+(i+1);
+    seen.add(name.toLowerCase());
+    const sheet=workbook.addWorksheet(name,{views:[{state:'frozen',ySplit:8}],properties:{outlineProperties:{summaryBelow:false}}});
+    const headers=['Kode Alternatif (Fungsional)','Tingkat','Uraian Pekerjaan / Part',
+      ...(customer?[]:['PIC']),'Target Selesai','Progres','Status',...(customer?[]:['Catatan / Keterangan'])];
+    const widths=customer?[29,15,44,18,13,23]:[29,15,44,16,18,13,23,42];
+    widths.forEach((width,index)=>{sheet.getColumn(index+1).width=width;});
+    function band(row,value,color,size){
+      sheet.mergeCells(row,1,row,left);
+      const cell=sheet.getCell(row,1);cell.value=value;cell.font={name:'Calibri',bold:row===1,color:{argb:color},size};
+    }
+    band(1,'WORK BREAKDOWN STRUCTURE (WBS) — REPAIR MONITOR',navy,14);
+    band(2,'Proyek: '+project.name+'   |   Periode: '+report.period+(report.author?'   |   Engineer: '+report.author:''),grey,10);
+    band(3,'Progres mengikuti data terakhir saat laporan diunduh. '+(customer?'Versi customer.':'Versi internal.'),grey,9);
+    sheet.getRow(1).height=23;
+    sheet.getRow(4).values=['Nomor SO Lengkap:',project.so,'3 Digit SO (Otomatis):',project.short,'Tipe Pompa:',project.pump];
+    const pump=sheet.getCell('F4');
+    pump.dataValidation={type:'list',allowBlank:true,formulae:['"OH,BB,VS"'],showErrorMessage:true,errorStyle:'stop',errorTitle:'Tipe pompa',error:'Pilih OH, BB, atau VS.'};
+    pump.fill=fill('FFFFF2CC');pump.font={name:'Calibri',bold:true,color:{argb:navy}};
+    pump.note='Pilih OH (Overhung), BB (Between Bearings), atau VS (Vertically Suspended). Kode terisi setelah tipe dipilih.';
+    band(5,(!project.short?'Tiga digit akhir SO tidak tersedia. ':'')+(!project.pump?'Pilih tipe pompa di F4 agar Kode Alternatif terisi. ':'')+'Proses bisa dilipat di panel grup Excel.',grey,9);
+    const stats=customer?
+      ['Progres Keseluruhan:',project.progress==null?null:project.progress/100,'Subtugas Selesai:',project.counts[0],'Total Subtugas:',project.counts.reduce((a,b)=>a+b,0)]:
+      ['Progres Keseluruhan:',project.progress==null?null:project.progress/100,'Subtugas Selesai:',project.counts[0],'Sedang Dikerjakan:',project.counts[1],'Belum Dikerjakan:',project.counts[2]];
+    sheet.getRow(6).values=stats;sheet.getCell('B6').numFmt='0%';
+    sheet.getRow(6).eachCell(cell=>{cell.fill=fill(blue);cell.font={name:'Calibri',bold:true,color:{argb:navy},size:10};});
+    sheet.getRow(8).values=headers;sheet.getRow(8).height=26;
+    sheet.getRow(8).eachCell(cell=>{
+      cell.fill=fill(navy);cell.font={name:'Calibri',bold:true,color:{argb:white},size:10};
+      cell.alignment={vertical:'middle',wrapText:true};
+    });
+    for(const entry of project.rows){
+      const target=/^\d{4}-\d{2}-\d{2}$/.test(entry.due)?new Date(entry.due+'T00:00:00Z'):null;
+      const code=entry.code?{formula:'IF(OR($D$4="",AND($F$4<>"OH",$F$4<>"BB",$F$4<>"VS")),"",$D$4&"-"&$F$4&"-"&"'+entry.code+'")',
+        result:project.short&&project.pump?project.short+'-'+project.pump+'-'+entry.code:''}:'';
+      const level=entry.level===0?'Tugas':entry.level===2?'Proses':entry.direct?'Proses':'Subtugas';
+      const row=sheet.addRow([code,level,text(entry.name),...(customer?[]:[text(entry.pic)]),target,
+        entry.progress===null?null:entry.progress/100,entry.status,...(customer?[]:[text(entry.note)])]);
+      row.outlineLevel=entry.level;
+      const noteHeight=customer?0:Math.ceil(text(entry.note).length/40)*14;
+      row.height=Math.min(100,Math.max(entry.level===0?22:entry.level===1?20:18,Math.ceil(text(entry.name).length/42)*14,noteHeight));
+      row.eachCell({includeEmpty:true},(cell,col)=>{
+        cell.fill=fill(entry.level===0?blue:entry.level===1?pale:white);
+        cell.font={name:'Calibri',bold:entry.level===0,color:{argb:entry.level===2?grey:navy},size:10};
+        cell.alignment={vertical:'middle',wrapText:true,indent:col===3?entry.level:0};
+      });
+      row.getCell(customer?4:5).numFmt='dd mmm yyyy';
+      row.getCell(customer?5:6).numFmt='0%';
+    }
+    if(project.rows.length)sheet.autoFilter={from:{row:8,column:1},to:{row:8,column:left}};
+    else band(9,'Tidak ada pekerjaan WBS pada pilihan ini.',grey,10);
+    sheet.pageSetup={orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,printTitlesRow:'1:8'};
+  }
+  if(!report.monthlyWbs.length){
+    const sheet=workbook.addWorksheet('WBS Repair Pompa');
+    sheet.addRows([['WORK BREAKDOWN STRUCTURE (WBS) — REPAIR MONITOR'],[report.period],['Tidak ada proyek pada pilihan ini.']]);
+  }
+  return new Blob([await workbook.xlsx.writeBuffer()],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+
 async function repairReportExcel(report){
   const Excel=await loadReportLibrary('https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js','ExcelJS');
+  if(report.monthlyWbs)return repairReportMonthlyExcel(report,Excel);
   const workbook=new Excel.Workbook();
   const worksheets=[{name:'Ringkasan',headers:['Indikator','Nilai'],rows:report.metrics||[]},...report.sections];
   if(report.groups?.length)worksheets.push({name:'Prioritas',headers:['PIC','Pekerjaan terlambat','Rekomendasi'],rows:report.groups.map(group=>[group.name,group.items.join('\n'),group.recommendation])});
