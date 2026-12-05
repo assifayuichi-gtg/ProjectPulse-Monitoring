@@ -242,13 +242,17 @@ function downloadReport(){
 }
 
 async function exportRepairReport(format,button){
-  const report=buildRepairReport({monthlyExcel:format==='xlsx'});
-  if(report.message){toast(report.message);return;}
   const label=button.textContent;
   button.disabled=true;
   button.textContent='Menyiapkan…';
   try{
+    const report=buildRepairReport({monthlyExcel:format==='xlsx'});
+    if(report.message){toast(report.message);return;}
     const blob=await (format==='pdf'?repairReportPdf(report):repairReportExcel(report));
+    if(format==='xlsx'){
+      const signature=new Uint8Array(await blob.slice(0,4).arrayBuffer());
+      if(signature.length!==4||signature[0]!==80||signature[1]!==75||signature[2]!==3||signature[3]!==4)throw Error('File Excel tidak lengkap. Silakan coba lagi.');
+    }
     saveRepairFile(blob,reportFilename(report,format));
     toast('Laporan '+format.toUpperCase()+' siap diunduh.');
   }catch(error){
@@ -445,7 +449,7 @@ async function repairReportMonthlyExcel(report,Excel){
   workbook.calcProperties.fullCalcOnLoad=true;
   const navy='FF1F3864',blue='FFD9E1F2',pale='FFF9FAFC',white='FFFFFFFF',grey='FF595959';
   const seen=new Set();
-  const text=value=>String(value??'');
+  const text=value=>String(value??'').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g,'').slice(0,32767);
   const fill=argb=>({type:'pattern',pattern:'solid',fgColor:{argb}});
   for(const [i,project] of report.monthlyWbs.entries()){
     let name=report.monthlyWbs.length===1?'WBS Repair Pompa':('WBS '+(project.so||i+1)).replace(/[\\/*?:[\]]/g,' ').slice(0,31);
@@ -468,8 +472,7 @@ async function repairReportMonthlyExcel(report,Excel){
     const pump=sheet.getCell('F4');
     pump.dataValidation={type:'list',allowBlank:true,formulae:['"OH,BB,VS"'],showErrorMessage:true,errorStyle:'stop',errorTitle:'Tipe pompa',error:'Pilih OH, BB, atau VS.'};
     pump.fill=fill('FFFFF2CC');pump.font={name:'Calibri',bold:true,color:{argb:navy}};
-    pump.note='Pilih OH (Overhung), BB (Between Bearings), atau VS (Vertically Suspended). Kode terisi setelah tipe dipilih.';
-    band(5,(!project.short?'Tiga digit akhir SO tidak tersedia. ':'')+(!project.pump?'Pilih tipe pompa di F4 agar Kode Alternatif terisi. ':'')+'Proses bisa dilipat di panel grup Excel.',grey,9);
+    band(5,(!project.short?'Tiga digit akhir SO tidak tersedia. ':'')+(!project.pump?'Pilih tipe pompa di F4 agar Kode Alternatif terisi. ':'')+(project.pump?'Kode mengikuti tipe saat unduh. ':'')+'Proses bisa dilipat di panel grup Excel.',grey,9);
     const stats=customer?
       ['Progres Keseluruhan:',project.progress==null?null:project.progress/100,'Subtugas Selesai:',project.counts[0],'Total Subtugas:',project.counts.reduce((a,b)=>a+b,0)]:
       ['Progres Keseluruhan:',project.progress==null?null:project.progress/100,'Subtugas Selesai:',project.counts[0],'Sedang Dikerjakan:',project.counts[1],'Belum Dikerjakan:',project.counts[2]];
@@ -481,9 +484,11 @@ async function repairReportMonthlyExcel(report,Excel){
       cell.alignment={vertical:'middle',wrapText:true};
     });
     for(const entry of project.rows){
-      const target=/^\d{4}-\d{2}-\d{2}$/.test(entry.due)?new Date(entry.due+'T00:00:00Z'):null;
-      const code=entry.code?{formula:'IF(OR($D$4="",AND($F$4<>"OH",$F$4<>"BB",$F$4<>"VS")),"",$D$4&"-"&$F$4&"-"&"'+entry.code+'")',
-        result:project.short&&project.pump?project.short+'-'+project.pump+'-'+entry.code:''}:'';
+      const parsed=/^\d{4}-\d{2}-\d{2}$/.test(entry.due)?new Date(entry.due+'T00:00:00Z'):null;
+      const target=parsed&&Number.isFinite(+parsed)&&parsed.toISOString().slice(0,10)===entry.due?parsed:null;
+      const formula='IF(OR($D$4="",AND($F$4<>"OH",$F$4<>"BB",$F$4<>"VS")),"",$D$4&"-"&$F$4&"-"&"'+entry.code+'")';
+      const code=entry.code?(project.short&&project.pump?
+        project.short+'-'+project.pump+'-'+entry.code:{formula}):'';
       const level=entry.level===0?'Tugas':entry.level===2?'Proses':entry.direct?'Proses':'Subtugas';
       const row=sheet.addRow([code,level,text(entry.name),...(customer?[]:[text(entry.pic)]),target,
         entry.progress===null?null:entry.progress/100,entry.status,...(customer?[]:[text(entry.note)])]);
@@ -498,7 +503,10 @@ async function repairReportMonthlyExcel(report,Excel){
       row.getCell(customer?4:5).numFmt='dd mmm yyyy';
       row.getCell(customer?5:6).numFmt='0%';
     }
-    if(project.rows.length)sheet.autoFilter={from:{row:8,column:1},to:{row:8,column:left}};
+    if(project.rows.length){
+      sheet.properties.outlineLevelRow=Math.max(...project.rows.map(row=>row.level));
+      sheet.autoFilter={from:{row:8,column:1},to:{row:8+project.rows.length,column:left}};
+    }
     else band(9,'Tidak ada pekerjaan WBS pada pilihan ini.',grey,10);
     sheet.pageSetup={orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,printTitlesRow:'1:8'};
   }

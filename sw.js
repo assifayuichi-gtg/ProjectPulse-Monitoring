@@ -1,11 +1,11 @@
 const scope=new URL(self.registration.scope);
 const shell=new URL('index.html',scope);
 const cachePrefix='repair-monitor-shell-';
-const cacheName=cachePrefix+'v3';
+const cacheName=cachePrefix+'v4';
 const assets=[
   'repair-followup.js?v=7',
   'repair-settings.js?v=6.1',
-  'repair-report.js?v=5.3',
+  'repair-report.js?v=5.4',
   'repair-pwa.js?v=2',
   'assets/supabase-2.119.2.js',
   'manifest.webmanifest',
