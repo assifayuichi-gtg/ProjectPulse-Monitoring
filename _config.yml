@@ -1,0 +1,7 @@
+exclude:
+  - supabase
+  - chatgpt
+  - .env
+  - .env.*
+  - "*.env"
+  - "*.env.*"
