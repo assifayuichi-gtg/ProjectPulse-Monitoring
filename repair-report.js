@@ -49,9 +49,9 @@ function buildRepairReport({monthlyExcel=false}={}){
     return report;
   }
   const summaries=woSummaries(db);
-  if(monthlyExcel&&reportType.value==='monthly'){
+  if(monthlyExcel){
     report.monthlyWbs=repairMonthlyWbsData(m.projects,summaries);
-    return report;
+    if(reportType.value==='monthly')return report;
   }
   const stateCounts=[
     ['Total proyek',m.projects.length],['Total subtugas',m.subs.length],['Selesai',m.done.length],
@@ -324,7 +324,7 @@ function refreshRepairMonthlyType(){
   const label=document.getElementById('reportMonthlyPumpTypeLabel');
   const select=document.getElementById('reportMonthlyPumpType');
   if(!label||!select)return;
-  label.style.display=reportType.value==='monthly'&&reportProject.value?'':'none';
+  label.style.display=reportType.value!=='pic'&&reportProject.value?'':'none';
   select.value=repairMonthlyTypeOverride.get(reportProject.value)||repairMonthlyStoredType(db.projects.find(project=>project.id===reportProject.value));
 }
 
@@ -442,8 +442,7 @@ function repairMonthlyWbsData(projects,summaries){
   });
 }
 
-async function repairReportMonthlyExcel(report,Excel){
-  const workbook=new Excel.Workbook();
+async function repairReportMonthlyExcel(report,Excel,workbook=new Excel.Workbook()){
   const customer=report.customer, left=customer?6:8;
   workbook.creator='Repair Monitor';
   workbook.calcProperties.fullCalcOnLoad=true;
@@ -510,7 +509,7 @@ async function repairReportMonthlyExcel(report,Excel){
     else band(9,'Tidak ada pekerjaan WBS pada pilihan ini.',grey,10);
     sheet.pageSetup={orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,printTitlesRow:'1:8'};
   }
-  if(!report.monthlyWbs.length){
+  if(!report.monthlyWbs.length&&workbook.worksheets.length===0){
     const sheet=workbook.addWorksheet('WBS Repair Pompa');
     sheet.addRows([['WORK BREAKDOWN STRUCTURE (WBS) — REPAIR MONITOR'],[report.period],['Tidak ada proyek pada pilihan ini.']]);
   }
@@ -519,11 +518,12 @@ async function repairReportMonthlyExcel(report,Excel){
 
 async function repairReportExcel(report){
   const Excel=await loadReportLibrary('https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js','ExcelJS');
-  if(report.monthlyWbs)return repairReportMonthlyExcel(report,Excel);
+  if(report.monthlyWbs&&!report.metrics)return repairReportMonthlyExcel(report,Excel);
   const workbook=new Excel.Workbook();
   const worksheets=[{name:'Ringkasan',headers:['Indikator','Nilai'],rows:report.metrics||[]},...report.sections];
   if(report.groups?.length)worksheets.push({name:'Prioritas',headers:['PIC','Pekerjaan terlambat','Rekomendasi'],rows:report.groups.map(group=>[group.name,group.items.join('\n'),group.recommendation])});
   for(const {name,headers,rows} of worksheets){
+    if(name==='Rincian WBS'&&report.monthlyWbs?.length)continue;
     const sheet=workbook.addWorksheet(name.slice(0,31),{views:[{state:'frozen',ySplit:5}]});
     sheet.addRows([['Repair Monitor · '+report.title],[report.unit,report.author],[report.period,report.customer?'Versi customer':'Versi internal'],[],headers,...rows]);
     sheet.getRow(1).font={bold:true,size:15,color:{argb:'FF710912'}};
@@ -558,6 +558,7 @@ async function repairReportExcel(report){
       }
     }
   }
+  if(report.monthlyWbs?.length)return repairReportMonthlyExcel(report,Excel,workbook);
   return new Blob([await workbook.xlsx.writeBuffer()],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
 }
 
